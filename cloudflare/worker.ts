@@ -20,11 +20,11 @@ import { EdgeDatabase, ensureEdgeSeeded } from './edgeDb.ts';
 import type { EdgeEnv, EdgeExecutionContext } from './edgeTypes.ts';
 
 const REFRESH_COOKIE_NAME = 'lool_refresh_token';
-const EPHEMERAL_FALLBACK = {
-  jwtSecret: randomHex(32),
-  jwtRefreshSecret: randomHex(32),
-  vaultFallbackSeed: randomHex(32),
-};
+let ephemeralFallback: {
+  jwtSecret: string;
+  jwtRefreshSecret: string;
+  vaultFallbackSeed: string;
+} | null = null;
 
 interface EdgeAuthUser {
   _id: string;
@@ -35,11 +35,18 @@ interface EdgeAuthUser {
 }
 
 function getSecrets(env: EdgeEnv) {
+  if (!ephemeralFallback) {
+    ephemeralFallback = {
+      jwtSecret: randomHex(32),
+      jwtRefreshSecret: randomHex(32),
+      vaultFallbackSeed: randomHex(32),
+    };
+  }
   return {
-    jwtSecret: (env.JWT_SECRET || '').trim() || EPHEMERAL_FALLBACK.jwtSecret,
-    jwtRefreshSecret: (env.JWT_REFRESH_SECRET || '').trim() || EPHEMERAL_FALLBACK.jwtRefreshSecret,
+    jwtSecret: (env.JWT_SECRET || '').trim() || ephemeralFallback.jwtSecret,
+    jwtRefreshSecret: (env.JWT_REFRESH_SECRET || '').trim() || ephemeralFallback.jwtRefreshSecret,
     vaultRawKey: (env.VAULT_ENCRYPTION_KEY || '').trim(),
-    vaultFallbackSeed: EPHEMERAL_FALLBACK.vaultFallbackSeed,
+    vaultFallbackSeed: ephemeralFallback.vaultFallbackSeed,
   };
 }
 

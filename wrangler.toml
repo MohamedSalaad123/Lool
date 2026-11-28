@@ -1,4 +1,4 @@
-name = "lool-technology-center"
+name = "lool"
 main = "cloudflare/worker.ts"
 compatibility_date = "2026-03-01"
 compatibility_flags = ["nodejs_compat"]
