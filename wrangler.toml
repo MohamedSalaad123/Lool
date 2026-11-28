@@ -1,0 +1,32 @@
+name = "lool-technology-center"
+main = "cloudflare/worker.ts"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[vars]
+NODE_ENV = "production"
+
+# Bind a Cloudflare D1 database for persistent edge storage:
+#   bunx wrangler d1 create lool-db
+#   bunx wrangler d1 execute lool-db --remote --file=cloudflare/d1-schema.sql
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "lool-db"
+# database_id = "YOUR_D1_DATABASE_ID"
+
+# Optional: Bind a Cloudflare R2 bucket for document uploads & encrypted backups:
+#   bunx wrangler r2 bucket create lool-storage
+# [[r2_buckets]]
+# binding = "BUCKET"
+# bucket_name = "lool-storage"
+
+# Set sensitive production secrets via Wrangler CLI (never commit secrets):
+#   bunx wrangler secret put JWT_SECRET
+#   bunx wrangler secret put JWT_REFRESH_SECRET
+#   bunx wrangler secret put VAULT_ENCRYPTION_KEY

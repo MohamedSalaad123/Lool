@@ -1,0 +1,118 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { api, setInMemoryAccessToken, setInMemoryVaultToken } from '../services/api';
+import type { User } from '../types';
+
+interface AuthContextValue {
+  user: User | null;
+  loading: boolean;
+  needsSetup: boolean;
+  refreshSession: () => Promise<void>;
+  login: (email: string, password: string, rememberMe: boolean) => Promise<{ requires2FA?: boolean; challengeToken?: string }>;
+  verify2FA: (challengeToken: string, code: string) => Promise<void>;
+  setupOwner: (fullName: string, email: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  updateUserLocal: (user: User) => void;
+}
+
+const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
+
+  const refreshSession = useCallback(async () => {
+    setLoading(true);
+    try {
+      const setupRes = await api.get('/auth/setup-status');
+      const setupRequired = Boolean(setupRes.data?.data?.needsSetup);
+      setNeedsSetup(setupRequired);
+
+      if (!setupRequired) {
+        try {
+          const refreshRes = await api.post('/auth/refresh');
+          const token = refreshRes.data?.data?.accessToken;
+          const userData = refreshRes.data?.data?.user;
+          if (token && userData) {
+            setInMemoryAccessToken(token);
+            setUser(userData);
+          }
+        } catch {
+          setInMemoryAccessToken(null);
+          setUser(null);
+        }
+      }
+    } catch {
+      setUser(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession]);
+
+  const login = async (email: string, password: string, rememberMe: boolean) => {
+    const res = await api.post('/auth/login', { email, password, rememberMe });
+    const payload = res.data?.data;
+    if (payload?.requires2FA) {
+      return { requires2FA: true, challengeToken: payload.challengeToken };
+    }
+    setInMemoryAccessToken(payload.accessToken);
+    setUser(payload.user);
+    setNeedsSetup(false);
+    return { requires2FA: false };
+  };
+
+  const verify2FA = async (challengeToken: string, code: string) => {
+    const res = await api.post('/auth/verify-2fa', { challengeToken, code });
+    const payload = res.data?.data;
+    setInMemoryAccessToken(payload.accessToken);
+    setUser(payload.user);
+  };
+
+  const setupOwner = async (fullName: string, email: string, password: string) => {
+    const res = await api.post('/auth/setup', { fullName, email, password });
+    const payload = res.data?.data;
+    setInMemoryAccessToken(payload.accessToken);
+    setUser(payload.user);
+    setNeedsSetup(false);
+  };
+
+  const logout = async () => {
+    try {
+      await api.post('/auth/logout');
+    } finally {
+      setInMemoryAccessToken(null);
+      setInMemoryVaultToken(null);
+      setUser(null);
+    }
+  };
+
+  const updateUserLocal = (u: User) => setUser(u);
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        needsSetup,
+        refreshSession,
+        login,
+        verify2FA,
+        setupOwner,
+        logout,
+        updateUserLocal,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+  return ctx;
+}
