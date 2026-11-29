@@ -19,14 +19,13 @@ function isHttpsRequest(req: Request): boolean {
 }
 
 function setRefreshCookie(req: Request, res: Response, token: string, rememberMe: boolean): void {
-  const maxAge = rememberMe ? 30 * 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000;
   const https = isHttpsRequest(req);
   res.cookie(REFRESH_COOKIE_NAME, token, {
     httpOnly: true,
     secure: https,
     sameSite: https ? 'none' : 'lax',
     ...(https ? { partitioned: true } : {}),
-    maxAge,
+    ...(rememberMe ? { maxAge: 30 * 24 * 60 * 60 * 1000 } : {}),
     path: '/',
   });
 }
@@ -127,19 +126,19 @@ router.post('/setup', authLimiter, async (req: Request, res: Response) => {
     });
 
     const accessToken = issueAccessToken(created._id, created.role);
-    const refreshToken = issueRefreshToken(created._id, true);
+    const refreshToken = issueRefreshToken(created._id, false);
 
     await db.create('sessions', {
       userId: created._id,
       refreshTokenHash: hashToken(refreshToken),
       userAgent: req.get('User-Agent') || '',
       ipAddress: req.ip || '',
-      rememberMe: true,
-      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      rememberMe: false,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
       revoked: false,
     });
 
-    setRefreshCookie(req, res, refreshToken, true);
+    setRefreshCookie(req, res, refreshToken, false);
 
     await logActivity({
       actorId: created._id,
@@ -423,6 +422,7 @@ router.post('/refresh', verifyOriginOrXhr, async (req: Request, res: Response) =
       data: {
         accessToken,
         user: sanitizeUser(user),
+        rememberMe,
       },
     });
   } catch {

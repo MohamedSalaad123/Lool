@@ -128,6 +128,7 @@ export const en = {
     backToLogin: 'Back to Sign In',
     ephemeralWarning: 'Temporary edge memory is active on Cloudflare. Bind a Cloudflare D1 database (DB) so your accounts and data stay saved permanently.',
     noAccountNotice: 'No Super Admin account exists in this database yet. Create your owner account once to initialize the workspace.',
+    sessionLocked: 'Session closed. Please sign in again to access the workspace.',
   },
   sidebar: {
     overview: 'Dashboard',

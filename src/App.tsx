@@ -1,9 +1,9 @@
-import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { AuthProvider, useAuth } from './contexts/AuthContext';
-import { LanguageProvider } from './contexts/LanguageContext';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { AuthProvider, hasActiveWorkspaceTab, useAuth } from './contexts/AuthContext';
+import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
 import { ThemeProvider } from './contexts/ThemeContext';
-import { ToastProvider } from './contexts/ToastContext';
+import { ToastProvider, useToast } from './contexts/ToastContext';
 import { AdminLayout } from './layouts/AdminLayout';
 import { PublicLayout } from './layouts/PublicLayout';
 import { ClientDetailPage } from './pages/admin/ClientDetailPage';
@@ -44,6 +44,37 @@ function ProtectedRoute({ children, perm }: { children: React.ReactNode; perm?: 
   return <>{children}</>;
 }
 
+function WorkspaceSessionGuard() {
+  const { user, logout } = useAuth();
+  const { t } = useLanguage();
+  const { showToast } = useToast();
+  const location = useLocation();
+  const wasInAdminRef = useRef(location.pathname.startsWith('/admin'));
+
+  useLayoutEffect(() => {
+    const nowInAdmin = location.pathname.startsWith('/admin');
+    const wasInAdmin = wasInAdminRef.current;
+    wasInAdminRef.current = nowInAdmin;
+
+    if (wasInAdmin && !nowInAdmin && user) {
+      void logout();
+      showToast(t.auth.sessionLocked, 'info');
+    }
+  }, [location.pathname, user, logout, showToast, t.auth.sessionLocked]);
+
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && window.location.pathname.startsWith('/admin') && !hasActiveWorkspaceTab()) {
+        void logout();
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, [logout]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <ThemeProvider>
@@ -51,6 +82,7 @@ export default function App() {
         <ToastProvider>
           <AuthProvider>
             <BrowserRouter>
+              <WorkspaceSessionGuard />
               <Routes>
                 <Route element={<PublicLayout />}>
                   <Route path="/" element={<HomePage />} />

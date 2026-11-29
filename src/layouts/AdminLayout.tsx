@@ -69,7 +69,7 @@ export function AdminLayout() {
 
   const handleSignOut = async () => {
     await logout();
-    navigate('/login');
+    navigate('/login', { replace: true });
   };
 
   return (

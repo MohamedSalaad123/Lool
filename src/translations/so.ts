@@ -130,6 +130,7 @@ export const so: TranslationDict = {
     backToLogin: 'Ku Noqo Galitaanka',
     ephemeralWarning: 'Cloudflare hadda wuxuu ku shaqeynayaa xusuus ku-meel-gaar ah (edge-memory). Ku xir Cloudflare D1 database (DB) si akoonnadaada iyo xogtaadu aysan u tirtirmin.',
     noAccountNotice: 'Weli laguma abuurin akoon Maamule Guud (Super Admin) database-kan. Abuur akoonka milkiilaha hal mar si aad u furto xarunta.',
+    sessionLocked: 'Fadhiga waa la xiray. Fadlan dib u soo gal si aad u furto xarunta.',
   },
   sidebar: {
     overview: 'Guudmar',

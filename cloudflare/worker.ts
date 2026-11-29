@@ -131,12 +131,12 @@ function isHttpsRequest(request: Request): boolean {
 }
 
 function buildRefreshCookie(request: Request, token: string, rememberMe: boolean): string {
-  const maxAge = rememberMe ? 30 * 24 * 60 * 60 : 7 * 24 * 60 * 60;
+  const maxAgePart = rememberMe ? `; Max-Age=${30 * 24 * 60 * 60}` : '';
   const https = isHttpsRequest(request);
   if (https) {
-    return `${REFRESH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAge}; Path=/`;
+    return `${REFRESH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Partitioned${maxAgePart}; Path=/`;
   }
-  return `${REFRESH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}; Path=/`;
+  return `${REFRESH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax${maxAgePart}; Path=/`;
 }
 
 function buildClearRefreshCookie(request: Request): string {
@@ -451,7 +451,7 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
     const refreshToken = await signJwt(
       { sub: created._id, jti: randomHex(16), purpose: 'refresh' },
       secrets.jwtRefreshSecret,
-      30 * 24 * 3600
+      24 * 3600
     );
 
     await db.create('sessions', {
@@ -459,8 +459,8 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
       refreshTokenHash: await sha256Hex(refreshToken),
       userAgent: request.headers.get('User-Agent') || '',
       ipAddress: ip,
-      rememberMe: true,
-      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      rememberMe: false,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
       revoked: false,
     });
 
@@ -480,7 +480,7 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
       { success: true, data: { accessToken, user: sanitizeUser(created) } },
       201,
       undefined,
-      [buildRefreshCookie(request, refreshToken, true)]
+      [buildRefreshCookie(request, refreshToken, false)]
     );
   }
 
@@ -683,7 +683,7 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
       return jsonResponse(
         request,
         env,
-        { success: true, data: { accessToken, user: sanitizeUser(user) } },
+        { success: true, data: { accessToken, user: sanitizeUser(user), rememberMe } },
         200,
         undefined,
         [buildRefreshCookie(request, nextRefresh, rememberMe)]
