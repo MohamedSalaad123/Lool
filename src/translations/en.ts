@@ -126,6 +126,8 @@ export const en = {
     twoFactorPrompt: 'Enter the 6-digit code from your authenticator app.',
     verifyCode: 'Verify & Continue',
     backToLogin: 'Back to Sign In',
+    ephemeralWarning: 'Temporary edge memory is active on Cloudflare. Bind a Cloudflare D1 database (DB) so your accounts and data stay saved permanently.',
+    noAccountNotice: 'No Super Admin account exists in this database yet. Create your owner account once to initialize the workspace.',
   },
   sidebar: {
     overview: 'Dashboard',

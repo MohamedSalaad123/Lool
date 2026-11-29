@@ -124,13 +124,27 @@ function parseCookies(cookieHeader: string | null): Record<string, string> {
   return out;
 }
 
-function buildRefreshCookie(token: string, rememberMe: boolean): string {
-  const maxAge = rememberMe ? 30 * 24 * 60 * 60 : 7 * 24 * 60 * 60;
-  return `${REFRESH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAge}; Path=/`;
+function isHttpsRequest(request: Request): boolean {
+  const proto = request.headers.get('X-Forwarded-Proto');
+  if (proto) return proto === 'https';
+  return request.url.startsWith('https://');
 }
 
-function buildClearRefreshCookie(): string {
-  return `${REFRESH_COOKIE_NAME}=; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0; Path=/`;
+function buildRefreshCookie(request: Request, token: string, rememberMe: boolean): string {
+  const maxAge = rememberMe ? 30 * 24 * 60 * 60 : 7 * 24 * 60 * 60;
+  const https = isHttpsRequest(request);
+  if (https) {
+    return `${REFRESH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAge}; Path=/`;
+  }
+  return `${REFRESH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}; Path=/`;
+}
+
+function buildClearRefreshCookie(request: Request): string {
+  const https = isHttpsRequest(request);
+  if (https) {
+    return `${REFRESH_COOKIE_NAME}=; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0; Path=/`;
+  }
+  return `${REFRESH_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Max-Age=0; Path=/`;
 }
 
 async function readJsonBody<T = Record<string, any>>(request: Request): Promise<T> {
@@ -390,7 +404,14 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
   // ---------------- AUTH ROUTES ----------------
   if (path === '/api/auth/setup-status' && method === 'GET') {
     const adminCount = await db.count('users', { role: 'Super Admin' });
-    return jsonResponse(request, env, { success: true, data: { needsSetup: adminCount === 0 } });
+    return jsonResponse(request, env, {
+      success: true,
+      data: {
+        needsSetup: adminCount === 0,
+        databaseMode: db.mode,
+        isPersistent: db.mode !== 'edge-memory',
+      },
+    });
   }
 
   if (path === '/api/auth/setup' && method === 'POST') {
@@ -459,7 +480,7 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
       { success: true, data: { accessToken, user: sanitizeUser(created) } },
       201,
       undefined,
-      [buildRefreshCookie(refreshToken, true)]
+      [buildRefreshCookie(request, refreshToken, true)]
     );
   }
 
@@ -480,6 +501,18 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
     const email = parsed.data.email.toLowerCase();
     const user = await db.findOne('users', { email });
     if (!user || !user.isActive) {
+      const totalUsers = await db.count('users');
+      if (totalUsers === 0) {
+        return jsonResponse(
+          request,
+          env,
+          {
+            success: false,
+            error: 'No workspace account exists yet. Switch to Create Owner Account to initialize your Super Admin.',
+          },
+          401
+        );
+      }
       return jsonResponse(request, env, { success: false, error: 'Invalid email or password.' }, 401);
     }
     if (user.lockUntil && new Date(user.lockUntil) > new Date()) {
@@ -543,7 +576,7 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
       { success: true, data: { requires2FA: false, accessToken, user: sanitizeUser(user) } },
       200,
       undefined,
-      [buildRefreshCookie(refreshToken, parsed.data.rememberMe)]
+      [buildRefreshCookie(request, refreshToken, parsed.data.rememberMe)]
     );
   }
 
@@ -601,7 +634,7 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
         { success: true, data: { accessToken, user: sanitizeUser(user) } },
         200,
         undefined,
-        [buildRefreshCookie(refreshToken, rememberMe)]
+        [buildRefreshCookie(request, refreshToken, rememberMe)]
       );
     } catch {
       return jsonResponse(request, env, { success: false, error: '2FA verification expired or invalid' }, 401);
@@ -620,16 +653,16 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
     try {
       const decoded = await verifyJwt<{ sub: string; purpose?: string }>(rawToken, secrets.jwtRefreshSecret);
       if (decoded.purpose !== 'refresh') {
-        return jsonResponse(request, env, { success: false, error: 'Invalid refresh token' }, 401, undefined, [buildClearRefreshCookie()]);
+        return jsonResponse(request, env, { success: false, error: 'Invalid refresh token' }, 401, undefined, [buildClearRefreshCookie(request)]);
       }
       const tokenHash = await sha256Hex(rawToken);
       const session = await db.findOne('sessions', { refreshTokenHash: tokenHash, revoked: false });
       if (!session || new Date(session.expiresAt) < new Date()) {
-        return jsonResponse(request, env, { success: false, error: 'Session expired or revoked' }, 401, undefined, [buildClearRefreshCookie()]);
+        return jsonResponse(request, env, { success: false, error: 'Session expired or revoked' }, 401, undefined, [buildClearRefreshCookie(request)]);
       }
       const user = await db.findById('users', decoded.sub);
       if (!user || !user.isActive) {
-        return jsonResponse(request, env, { success: false, error: 'Account unavailable' }, 401, undefined, [buildClearRefreshCookie()]);
+        return jsonResponse(request, env, { success: false, error: 'Account unavailable' }, 401, undefined, [buildClearRefreshCookie(request)]);
       }
 
       await db.updateById('sessions', session._id, { revoked: true });
@@ -653,10 +686,10 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
         { success: true, data: { accessToken, user: sanitizeUser(user) } },
         200,
         undefined,
-        [buildRefreshCookie(nextRefresh, rememberMe)]
+        [buildRefreshCookie(request, nextRefresh, rememberMe)]
       );
     } catch {
-      return jsonResponse(request, env, { success: false, error: 'Invalid refresh session' }, 401, undefined, [buildClearRefreshCookie()]);
+      return jsonResponse(request, env, { success: false, error: 'Invalid refresh session' }, 401, undefined, [buildClearRefreshCookie(request)]);
     }
   }
 
@@ -667,7 +700,7 @@ export async function handleApiRequest(request: Request, env: EdgeEnv): Promise<
       const session = await db.findOne('sessions', { refreshTokenHash: await sha256Hex(rawToken) });
       if (session) await db.updateById('sessions', session._id, { revoked: true });
     }
-    return jsonResponse(request, env, { success: true, message: 'Signed out cleanly' }, 200, undefined, [buildClearRefreshCookie()]);
+    return jsonResponse(request, env, { success: true, message: 'Signed out cleanly' }, 200, undefined, [buildClearRefreshCookie(request)]);
   }
 
   if (path === '/api/auth/forgot-password' && method === 'POST') {

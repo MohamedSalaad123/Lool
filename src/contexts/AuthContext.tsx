@@ -6,6 +6,8 @@ interface AuthContextValue {
   user: User | null;
   loading: boolean;
   needsSetup: boolean;
+  databaseMode: string;
+  isPersistent: boolean;
   refreshSession: () => Promise<void>;
   login: (email: string, password: string, rememberMe: boolean) => Promise<{ requires2FA?: boolean; challengeToken?: string }>;
   verify2FA: (challengeToken: string, code: string) => Promise<void>;
@@ -20,13 +22,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [databaseMode, setDatabaseMode] = useState<string>('unknown');
+  const [isPersistent, setIsPersistent] = useState<boolean>(true);
 
   const refreshSession = useCallback(async () => {
     setLoading(true);
     try {
       const setupRes = await api.get('/auth/setup-status');
-      const setupRequired = Boolean(setupRes.data?.data?.needsSetup);
+      const setupPayload = setupRes.data?.data || {};
+      const setupRequired = Boolean(setupPayload.needsSetup);
       setNeedsSetup(setupRequired);
+      setDatabaseMode(setupPayload.databaseMode || 'unknown');
+      setIsPersistent(setupPayload.isPersistent !== false);
 
       if (!setupRequired) {
         try {
@@ -70,6 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const payload = res.data?.data;
     setInMemoryAccessToken(payload.accessToken);
     setUser(payload.user);
+    setNeedsSetup(false);
   };
 
   const setupOwner = async (fullName: string, email: string, password: string) => {
@@ -98,6 +106,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         loading,
         needsSetup,
+        databaseMode,
+        isPersistent,
         refreshSession,
         login,
         verify2FA,

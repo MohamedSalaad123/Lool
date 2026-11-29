@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, KeyRound, Shield } from 'lucide-react';
+import { AlertTriangle, Eye, EyeOff, KeyRound, Shield } from 'lucide-react';
 import { BrandLogo } from '../../components/BrandLogo';
 import { useAuth } from '../../contexts/AuthContext';
 import { useLanguage } from '../../contexts/LanguageContext';
@@ -8,11 +8,12 @@ import { useToast } from '../../contexts/ToastContext';
 import { api } from '../../services/api';
 
 export function LoginPage() {
-  const { user, loading, needsSetup, login, verify2FA, setupOwner } = useAuth();
+  const { user, loading, needsSetup, isPersistent, login, verify2FA, setupOwner } = useAuth();
   const { t } = useLanguage();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
+  const [authMode, setAuthMode] = useState<'login' | 'setup'>('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -23,6 +24,12 @@ export function LoginPage() {
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [forgotMode, setForgotMode] = useState(false);
+
+  useEffect(() => {
+    if (!loading) {
+      setAuthMode(needsSetup ? 'setup' : 'login');
+    }
+  }, [loading, needsSetup]);
 
   if (!loading && user) {
     return <Navigate to="/admin" replace />;
@@ -94,9 +101,43 @@ export function LoginPage() {
           <BrandLogo variant="main" size="md" />
         </div>
 
+        {!loading && !isPersistent && (
+          <div className="mb-5 p-3.5 rounded-xl border border-amber-300/80 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200 text-xs leading-relaxed flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <span>{t.auth.ephemeralWarning}</span>
+          </div>
+        )}
+
+        {!loading && needsSetup && !challengeToken && !forgotMode && (
+          <div className="mb-5 grid grid-cols-2 gap-1 p-1 rounded-xl border border-slate-200 dark:border-[#1B3A6B] bg-[#F3F6FA] dark:bg-[#071B3A]">
+            <button
+              type="button"
+              onClick={() => setAuthMode('login')}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                authMode === 'login'
+                  ? 'bg-[#1264D8] text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-[#071B3A] dark:hover:text-white'
+              }`}
+            >
+              {t.auth.signIn}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuthMode('setup')}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                authMode === 'setup'
+                  ? 'bg-[#1264D8] text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-[#071B3A] dark:hover:text-white'
+              }`}
+            >
+              {t.auth.createOwner}
+            </button>
+          </div>
+        )}
+
         {loading ? (
           <p className="text-sm text-slate-500">{t.common.loading}</p>
-        ) : needsSetup ? (
+        ) : needsSetup && authMode === 'setup' ? (
           <form onSubmit={handleSetup} className="space-y-4">
             <div className="p-3.5 rounded-xl bg-[#F3F6FA] dark:bg-[#071B3A] border border-slate-200 dark:border-[#1B3A6B]">
               <div className="flex items-center gap-2 text-xs font-bold text-[#1264D8] dark:text-[#16B8E8] mb-1">
@@ -104,7 +145,7 @@ export function LoginPage() {
                 <span>{t.auth.setupTitle}</span>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                {t.auth.setupSubtitle}
+                {t.auth.noAccountNotice}
               </p>
             </div>
 

@@ -5,7 +5,7 @@ import * as OTPAuth from 'otpauth';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { env } from '../config/env.ts';
-import { db } from '../db/repository.ts';
+import { db, isMongoConnected } from '../db/repository.ts';
 import { authLimiter, requireAuth, verifyOriginOrXhr } from '../middleware/auth.ts';
 import { logActivity } from '../services/auditService.ts';
 import { decryptSecret, encryptSecret, hashPassword, hashToken, verifyPassword } from '../utils/crypto.ts';
@@ -14,24 +14,30 @@ const router = Router();
 
 const REFRESH_COOKIE_NAME = 'lool_refresh_token';
 
-function setRefreshCookie(res: Response, token: string, rememberMe: boolean): void {
+function isHttpsRequest(req: Request): boolean {
+  return req.secure || req.get('X-Forwarded-Proto') === 'https' || req.protocol === 'https';
+}
+
+function setRefreshCookie(req: Request, res: Response, token: string, rememberMe: boolean): void {
   const maxAge = rememberMe ? 30 * 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000;
+  const https = isHttpsRequest(req);
   res.cookie(REFRESH_COOKIE_NAME, token, {
     httpOnly: true,
-    secure: true,
-    sameSite: 'none',
-    partitioned: true,
+    secure: https,
+    sameSite: https ? 'none' : 'lax',
+    ...(https ? { partitioned: true } : {}),
     maxAge,
     path: '/',
   });
 }
 
-function clearRefreshCookie(res: Response): void {
+function clearRefreshCookie(req: Request, res: Response): void {
+  const https = isHttpsRequest(req);
   res.clearCookie(REFRESH_COOKIE_NAME, {
     httpOnly: true,
-    secure: true,
-    sameSite: 'none',
-    partitioned: true,
+    secure: https,
+    sameSite: https ? 'none' : 'lax',
+    ...(https ? { partitioned: true } : {}),
     path: '/',
   });
 }
@@ -75,6 +81,8 @@ router.get('/setup-status', async (_req: Request, res: Response) => {
       success: true,
       data: {
         needsSetup: adminCount === 0,
+        databaseMode: isMongoConnected() ? 'mongodb-atlas' : 'local-persistent',
+        isPersistent: true,
       },
     });
   } catch {
@@ -131,7 +139,7 @@ router.post('/setup', authLimiter, async (req: Request, res: Response) => {
       revoked: false,
     });
 
-    setRefreshCookie(res, refreshToken, true);
+    setRefreshCookie(req, res, refreshToken, true);
 
     await logActivity({
       actorId: created._id,
@@ -173,6 +181,14 @@ router.post('/login', authLimiter, async (req: Request, res: Response) => {
     const user = await db.findOne('users', { email });
 
     if (!user || !user.isActive) {
+      const totalUsers = await db.count('users');
+      if (totalUsers === 0) {
+        res.status(401).json({
+          success: false,
+          error: 'No workspace account exists yet. Switch to Create Owner Account to initialize your Super Admin.',
+        });
+        return;
+      }
       res.status(401).json({ success: false, error: 'Invalid email or password.' });
       return;
     }
@@ -241,7 +257,7 @@ router.post('/login', authLimiter, async (req: Request, res: Response) => {
       revoked: false,
     });
 
-    setRefreshCookie(res, refreshToken, parsed.data.rememberMe);
+    setRefreshCookie(req, res, refreshToken, parsed.data.rememberMe);
 
     await logActivity({
       actorId: user._id,
@@ -331,7 +347,7 @@ router.post('/verify-2fa', authLimiter, async (req: Request, res: Response) => {
       revoked: false,
     });
 
-    setRefreshCookie(res, refreshToken, rememberMe);
+    setRefreshCookie(req, res, refreshToken, rememberMe);
 
     await logActivity({
       actorId: user._id,
@@ -365,7 +381,7 @@ router.post('/refresh', verifyOriginOrXhr, async (req: Request, res: Response) =
 
     const decoded = jwt.verify(rawToken, env.jwtRefreshSecret) as { sub: string; purpose?: string };
     if (decoded.purpose !== 'refresh') {
-      clearRefreshCookie(res);
+      clearRefreshCookie(req, res);
       res.status(401).json({ success: false, error: 'Invalid refresh token' });
       return;
     }
@@ -373,14 +389,14 @@ router.post('/refresh', verifyOriginOrXhr, async (req: Request, res: Response) =
     const tokenHash = hashToken(rawToken);
     const session = await db.findOne('sessions', { refreshTokenHash: tokenHash, revoked: false });
     if (!session || new Date(session.expiresAt) < new Date()) {
-      clearRefreshCookie(res);
+      clearRefreshCookie(req, res);
       res.status(401).json({ success: false, error: 'Session expired or revoked' });
       return;
     }
 
     const user = await db.findById('users', decoded.sub);
     if (!user || !user.isActive) {
-      clearRefreshCookie(res);
+      clearRefreshCookie(req, res);
       res.status(401).json({ success: false, error: 'Account unavailable' });
       return;
     }
@@ -399,7 +415,7 @@ router.post('/refresh', verifyOriginOrXhr, async (req: Request, res: Response) =
       revoked: false,
     });
 
-    setRefreshCookie(res, nextRefreshToken, rememberMe);
+    setRefreshCookie(req, res, nextRefreshToken, rememberMe);
     const accessToken = issueAccessToken(user._id, user.role);
 
     res.json({
@@ -410,7 +426,7 @@ router.post('/refresh', verifyOriginOrXhr, async (req: Request, res: Response) =
       },
     });
   } catch {
-    clearRefreshCookie(res);
+    clearRefreshCookie(req, res);
     res.status(401).json({ success: false, error: 'Invalid refresh session' });
   }
 });
@@ -424,10 +440,10 @@ router.post('/logout', verifyOriginOrXhr, async (req: Request, res: Response) =>
         await db.updateById('sessions', session._id, { revoked: true });
       }
     }
-    clearRefreshCookie(res);
+    clearRefreshCookie(req, res);
     res.json({ success: true, message: 'Signed out cleanly' });
   } catch {
-    clearRefreshCookie(res);
+    clearRefreshCookie(req, res);
     res.json({ success: true });
   }
 });
